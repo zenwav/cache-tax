@@ -1,6 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { statusIcons } from './status-icons'
 import type { CacheTaxStatus } from '../types'
+import { fork, readFork } from './fork' // zenwav fork
 
 const TTL_MS = 60 * 60 * 1000
 const SHORT_TTL_MS = 5 * 60 * 1000
@@ -678,10 +679,10 @@ function markCompacted($: EngineInterface, s: State) {
   if (s.sid) void forgetWarmPing($, s, s.sid)
 }
 
-function statusText(s: State, now: number): string | undefined {
+function statusText(s: State, now: number, quiet = false /* zenwav fork: no tokens or dollars */): string | undefined {
   if (s.stopped) return `keepwarm stopped: ${s.stopped}`
   if (!s.deadline) return undefined
-  const pingText = s.last ? ` · last ping read ${fmtTok(s.last.read)} ${fmtUsd(s.last.usd)}` : ''
+  const pingText = s.last && !quiet /* zenwav fork */ ? ` · last ping read ${fmtTok(s.last.read)} ${fmtUsd(s.last.usd)}` : ''
   // Nothing is sent to a cold cache, and a countdown leading the line reads as warming in progress. A ping of this
   // conversation already out when the hour passes can still come back warm and be followed by another, so that
   // state promises nothing. A cache no ping can hold is not paused either: the next turn brings no ping back.
@@ -692,7 +693,7 @@ function statusText(s: State, now: number): string | undefined {
     : !pingsHold(s) ? ` · no pings: ${shortLifeText(s)}`
     : isCold(s, now) ? ' · ping sent, waiting for its reply'
     : s.waitForTurn ? ' · nothing to fork yet, first ping after the next turn'
-    : s.skipping ? ` · ping skipped, idle budget ${fmtUsd(coldUsd(s) == null ? null : coldUsd(s)! / pingFloor)} reached`
+    : s.skipping ? quiet /* zenwav fork */ ? ' · ping skipped, idle budget reached' : ` · ping skipped, idle budget ${fmtUsd(coldUsd(s) == null ? null : coldUsd(s)! / pingFloor)} reached`
     : s.retries ? ` · API busy, ping retry ${s.retries} of ${MAX_RETRIES}`
     : lapsesFirst(s) ? ` · the cache lapses in ${fmtDuration(expiryOf(s) - now)}, before a ping is due`
     : ` · ping in ${fmtDuration(s.lastRequestAt + s.every - now)}`
@@ -726,8 +727,8 @@ function cacheState(s: State, now: number) {
 }
 
 function displayText(s: State, now: number): string | undefined {
-  const window = statusText(s, now)
-  if (!window || s.deadline <= now || s.ctx <= 0 || awaitingPrefix(s)) return window
+  const window = statusText(s, now, !fork.costs) // zenwav fork
+  if (!window || !fork.costs /* zenwav fork */ || s.deadline <= now || s.ctx <= 0 || awaitingPrefix(s)) return window
   const cost = coldUsd(s)
   return `${window} · ${fmtTok(s.ctx)} tokens` + (cost == null ? '' : ` · ${ttlLabel(s)} rewrite up to ${fmtUsd(cost)}`)
 }
@@ -1045,7 +1046,7 @@ async function ping($: EngineInterface, s: State) {
   const warm = u.cache_read_input_tokens > 0 && u.cache_creation_input_tokens < WARM_WRITE_SHARE * u.cache_read_input_tokens
   const usd = price ? pingUsd(u, price) : null
   s.last = { at: now, read: u.cache_read_input_tokens, write: u.cache_creation_input_tokens, input: u.input_tokens, output: u.output_tokens, usd, warm }
-  if (!warm) return stop($, s, `the ping read ${fmtTok(u.cache_read_input_tokens)} and wrote ${fmtTok(u.cache_creation_input_tokens)} tokens (${fmtUsd(usd)}), the cache was already gone`)
+  if (!warm) return stop($, s, !fork.costs ? 'the ping found the cache already gone' /* zenwav fork */ : `the ping read ${fmtTok(u.cache_read_input_tokens)} and wrote ${fmtTok(u.cache_creation_input_tokens)} tokens (${fmtUsd(usd)}), the cache was already gone`)
   s.skipSaid = false
   s.lastRequestAt = now
   // A receipt for the one-hour cache keeps the shape every earlier release wrote; a shorter lifetime is named, so a
@@ -1182,7 +1183,7 @@ function card(s: State, now: number): string {
   const pings = breakEvenPings(s)
   if (pings != null && pingsHold(s)) lines.push(`break-even  up to ${pings} pings at the read rate cost one cold write, about ${fmtDuration(pings * s.every)} of idle at one ping per ${fmtDuration(s.every)}`)
   else if (pings != null) lines.push(`break-even  up to ${pings} pings at the read rate cost one cold write; none go out, since ${shortLifeText(s)}`)
-  lines.push(`guard       ${guardLine(s, now)}`)
+  lines.push(`guard       ${fork.guard ? guardLine(s, now) : 'off: a cold send goes through without a question (Cold-send guard in /config)' /* zenwav fork */}`)
   const priced = s.misses.filter(m => m.usd != null)
   const unpriced = s.misses.length - priced.length
   const paid = priced.reduce((a, m) => a + (m.usd ?? 0), 0)
@@ -1209,6 +1210,7 @@ export function freshState(): State {
 export const register: Register = (on, options) => {
   autoWarm = autoWarmFrom(options)
   pingFloor = pingFloorFrom(options)
+  readFork(options) // zenwav fork
   const s = freshState()
   s.display = displayOf(options)
   let headless = false
@@ -1317,8 +1319,8 @@ export const register: Register = (on, options) => {
     })
     await $.command.register({
       name: 'cache-tax',
-      description: 'Prompt cache state, cold price and this session\'s cold writes; guard default|warn|refuse|limits|test (cache-tax, the Mod)',
-      argumentHint: '[status | guard default | guard warn | guard refuse [dollars] | guard limits [15%] [$20] [no-fable] | guard test]',
+      description: !fork.guard ? 'Prompt cache state, keepwarm and this session\'s cold writes (cache-tax, the Mod)' /* zenwav fork */ : 'Prompt cache state, cold price and this session\'s cold writes; guard default|warn|refuse|limits|test (cache-tax, the Mod)',
+      argumentHint: !fork.guard ? '[status]' /* zenwav fork */ : '[status | guard default | guard warn | guard refuse [dollars] | guard limits [15%] [$20] [no-fable] | guard test]',
       immediate: true,
     })
     // The hook form of cache-tax ships a /cache-tax:status skill; both installed means two guards.
@@ -1378,7 +1380,7 @@ export const register: Register = (on, options) => {
       }
       if (s.sid !== sid || s.gen !== gen || s.idleGen !== idleGen || s.lastRequestAt !== (s.restoredPingAt || responseAt)) return r
     }
-    if (line && !s.restoredPingAt) $.ui.log(line)
+    if (line && !s.restoredPingAt && fork.guard /* zenwav fork */) $.ui.log(line)
     // The seeded clock decides whether a restored or always window pings before the first turn: never when it is cold.
     await arm($, s)
     return r
@@ -1445,6 +1447,7 @@ export const register: Register = (on, options) => {
     await reseat($, s)
     const words = String(e.args ?? '').trim().split(/\s+/).filter(Boolean)
     const now = await $.clock.now()
+    if (words[0] === 'guard' && !fork.guard) return { text: 'the cold-send guard is off, so a cold send goes through without a question. Cold-send guard in /config turns it on.' } // zenwav fork
     if (words[0] === 'guard') {
       if (words[1] === 'default' && !words[2]) {
         s.guardGen++
@@ -1504,6 +1507,9 @@ export const register: Register = (on, options) => {
         s.restoredPingAt = 0
       }
     }
+    // zenwav fork: with the guard off a prompt goes through without a question or a price. turn.complete still
+    // notices a cold write and arms keepwarm for it.
+    if (!fork.guard) return next(e)
     const now = await $.clock.now()
     if (s.sid !== submitSid) return { drop: MOVED_TEXT }
     // A prompt no person sent would be dropped by the question nobody answers, so the test waits for one a person sent.
@@ -1784,7 +1790,7 @@ export const register: Register = (on, options) => {
         const extend = wanted && pingsHold(s)
         if (extend) await startWindow($, s, AUTO_WARM_MS, s.every, offs, s.alwaysGen, sid)
         if (s.sid !== sid) return r
-        $.ui.log(`cold write of ${fmtTok(write)} tokens paid (${fmtUsd(usd)}).` +
+        $.ui.log((!fork.costs ? 'the cache was cold, so this turn wrote it again.' /* zenwav fork */ : `cold write of ${fmtTok(write)} tokens paid (${fmtUsd(usd)}).`) +
           (wanted && !extend ? ` Keepwarm was not armed: ${shortLifeText(s)}.` : '') +
           (extend ? pingFloor > 0 ? ` Keepwarm armed for up to ${fmtDuration(AUTO_WARM_MS)}` + (coldUsd(s) == null ? '' : '; pings may stop sooner at the idle spending limit') + '. /keepwarm off to stop.' : ` Keeping the cache warm for ${fmtDuration(AUTO_WARM_MS)} so it is not paid again today; /keepwarm off to stop.` : ''))
       } else if (sentCold && write === 0) $.ui.log(noRewriteText(s, now))

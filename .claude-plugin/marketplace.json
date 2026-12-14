@@ -1,0 +1,12 @@
+{
+  "name": "zenwav-cache-tax",
+  "owner": { "name": "zenwav" },
+  "description": "zenwav's fork of cache-tax, installed and updated from this repository.",
+  "plugins": [
+    {
+      "name": "cache-tax",
+      "source": "./",
+      "description": "zenwav's fork of cache-tax: keepwarm without the cold-send guard or cost figures."
+    }
+  ]
+}

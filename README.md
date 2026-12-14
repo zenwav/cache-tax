@@ -5,6 +5,8 @@
 
 # Cache Tax for Claude Code
 
+> **zenwav's fork.** No cold-send guard, and no token or dollar figures in the band or status entry. [FORK.md](FORK.md) covers what changed, installing from this repository with updates, and merging upstream.
+
 **Keep Claude Code's prompt cache warm during breaks.**
 
 Cache Tax is a Claude Code mod that refreshes your prompt cache while you step away and shows the estimated rewrite cost before a cold send. Run `/keepwarm 90m` before a break. Pings cost tokens; choose a window you expect to return within.

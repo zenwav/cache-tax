@@ -1,13 +1,12 @@
 {
   "name": "cache-tax",
-  "version": "2.5.1",
-  "description": "A Claude Code mod that keeps the one-hour prompt cache warm during breaks and asks before a cold send, showing its estimated rewrite cost. Warming uses model requests and costs tokens. Requires Claude Code 2.1.287+.",
+  "description": "zenwav's fork of cache-tax: keeps the prompt cache warm during breaks, with no cold-send guard and no token or dollar figures in the band or status entry (both options in /config). Warming uses model requests and costs tokens. Requires Claude Code 2.1.287+.",
   "author": {
     "name": "Karan Bansal",
     "url": "https://karanbansal.in/"
   },
   "homepage": "https://cachetax.aidojo.si/",
-  "repository": "https://github.com/karanb192/cache-tax",
+  "repository": "https://github.com/zenwav/cache-tax",
   "license": "MIT",
   "keywords": [
     "claude-code",
@@ -19,6 +18,20 @@
     "cost-visibility"
   ],
   "userConfig": {
+    "coldSendGuard": {
+      "type": "string",
+      "title": "Cold-send guard",
+      "description": "off (this fork's default): a prompt into a cold cache goes straight through, with no question and no price. on: upstream's guard, which asks before a cold send or shows its price; /cache-tax guard then sets how.",
+      "default": "off",
+      "options": ["off", "on"]
+    },
+    "showCosts": {
+      "type": "string",
+      "title": "Costs in band and status",
+      "description": "off (this fork's default): the band, the status entry and the cold-write note leave out token counts and dollar figures. on: upstream's text with both. /cache-tax still shows them.",
+      "default": "off",
+      "options": ["off", "on"]
+    },
     "headless": {
       "type": "string",
       "title": "Headless prompts",
